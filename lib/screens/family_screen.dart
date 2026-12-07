@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 
 import '../logic.dart';
 import '../models.dart';
@@ -84,6 +85,28 @@ class _FamilyScreenState extends State<FamilyScreen> {
     await widget.repo.updateMe(widget.familyId, name: name, color: color);
   }
 
+  Future<void> _removeMember(Member m) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('${m.name} entfernen?'),
+        content: const Text(
+          'Die Person sieht danach keine Schichten der Familie mehr. Zurück kommt sie nur mit einem neuen Einladungscode.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Abbrechen')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Entfernen')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.repo.removeMember(widget.familyId, m.uid);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Entfernen fehlgeschlagen: $e')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final uid = widget.repo.uid;
@@ -100,45 +123,7 @@ class _FamilyScreenState extends State<FamilyScreen> {
               if (family != null) ...[
                 Text(family.name, style: Theme.of(context).textTheme.headlineSmall),
                 const SizedBox(height: 16),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Einladungscode', style: TextStyle(fontWeight: FontWeight.w600)),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: SelectableText(
-                                family.inviteCode,
-                                style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: 4),
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'Kopieren',
-                              icon: const Icon(Icons.copy),
-                              onPressed: () async {
-                                await Clipboard.setData(ClipboardData(text: family.inviteCode));
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(
-                                    context,
-                                  ).showSnackBar(const SnackBar(content: Text('Code kopiert')));
-                                }
-                              },
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Die anderen installieren die App, melden sich mit ihrem Google-Konto an, '
-                          'wählen „Beitreten“ und geben diesen Code ein.',
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+                _InviteCard(repo: widget.repo, family: family),
               ],
               const SizedBox(height: 16),
               Text('Mitglieder', style: Theme.of(context).textTheme.titleMedium),
@@ -159,10 +144,16 @@ class _FamilyScreenState extends State<FamilyScreen> {
                           icon: const Icon(Icons.edit_outlined),
                           onPressed: () => _editMe(me),
                         )
+                      : (family != null && family.createdBy == uid)
+                      ? IconButton(
+                          tooltip: 'Aus der Familie entfernen',
+                          icon: const Icon(Icons.person_remove_outlined),
+                          onPressed: () => _removeMember(m),
+                        )
                       : null,
                 ),
               const SizedBox(height: 16),
-              ExportCard(onSyncNow: widget.onExportSync, onReport: widget.onExportReport),
+              ExportCard(uid: uid, onSyncNow: widget.onExportSync, onReport: widget.onExportReport),
               const SizedBox(height: 8),
               const UpdateCard(),
               ListTile(
@@ -186,6 +177,103 @@ class _FamilyScreenState extends State<FamilyScreen> {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+/// Einladungscode: nur auf Anfrage erzeugt, gilt [inviteValidity], kann zurückgezogen werden.
+class _InviteCard extends StatefulWidget {
+  const _InviteCard({required this.repo, required this.family});
+
+  final Repo repo;
+  final Family family;
+
+  @override
+  State<_InviteCard> createState() => _InviteCardState();
+}
+
+class _InviteCardState extends State<_InviteCard> {
+  bool _busy = false;
+
+  Future<void> _run(Future<void> Function() action) async {
+    setState(() => _busy = true);
+    try {
+      await action();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Das hat nicht geklappt: $e')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final family = widget.family;
+    final valid = family.inviteValidAt(DateTime.now());
+    final until = DateFormat("EEEE, d. MMMM, HH:mm 'Uhr'", 'de_DE')
+        .format(DateTime.fromMillisecondsSinceEpoch(family.inviteExpires));
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Einladungscode', style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            if (valid) ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: SelectableText(
+                      family.inviteCode,
+                      style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: 3),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Kopieren',
+                    icon: const Icon(Icons.copy),
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: family.inviteCode));
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Code kopiert')));
+                      }
+                    },
+                  ),
+                ],
+              ),
+              Text('Gültig bis $until.'),
+              const SizedBox(height: 8),
+              const Text(
+                'Die anderen installieren die App, melden sich mit ihrem Google-Konto an, '
+                'wählen „Beitreten“ und geben diesen Code ein.',
+              ),
+            ] else
+              Text(
+                'Kein gültiger Code. Soll jemand beitreten, erzeuge einen; '
+                'er gilt ${inviteValidity.inHours} Stunden.',
+              ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () => _run(() => widget.repo.newInvite(family.id, oldCode: family.inviteCode)),
+                  icon: const Icon(Icons.key),
+                  label: Text(valid ? 'Neuen Code erzeugen' : 'Code erzeugen'),
+                ),
+                if (valid)
+                  TextButton(
+                    onPressed: _busy ? null : () => _run(() => widget.repo.revokeInvite(family.id, family.inviteCode)),
+                    child: const Text('Zurückziehen'),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

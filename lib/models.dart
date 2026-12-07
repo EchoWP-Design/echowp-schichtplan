@@ -150,18 +150,32 @@ class Member {
 }
 
 class Family {
-  const Family({required this.id, required this.name, required this.inviteCode, required this.createdBy});
+  const Family({
+    required this.id,
+    required this.name,
+    required this.inviteCode,
+    required this.createdBy,
+    this.inviteExpires = 0,
+  });
 
   final String id;
   final String name;
+
+  /// Aktueller Einladungscode ('' = keiner). Gültig nur bis [inviteExpires].
   final String inviteCode;
   final String createdBy;
+
+  /// Ablauf des Einladungscodes in Millisekunden seit 1970 (0 = alter Code ohne Ablauf, ungültig).
+  final int inviteExpires;
+
+  bool inviteValidAt(DateTime now) => inviteValid(inviteCode, inviteExpires, now);
 
   factory Family.fromMap(String id, Map<String, dynamic> m) => Family(
         id: id,
         name: m['name'] as String? ?? 'Familie',
         inviteCode: m['inviteCode'] as String? ?? '',
         createdBy: m['createdBy'] as String? ?? '',
+        inviteExpires: (m['inviteExpires'] as num?)?.toInt() ?? 0,
       );
 }
 

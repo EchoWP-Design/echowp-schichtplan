@@ -5,7 +5,10 @@ import '../calendar_export.dart';
 
 /// Karte „Google Kalender“: Export einrichten, Stand anzeigen, ausschalten.
 class ExportCard extends StatefulWidget {
-  const ExportCard({super.key, required this.onSyncNow, this.onReport});
+  const ExportCard({super.key, this.uid, required this.onSyncNow, this.onReport});
+
+  /// Angemeldete Person: beim Ausschalten von „nur meine“ auch Termine früherer Handys entfernen.
+  final String? uid;
 
   /// Startet einen Abgleich mit den aktuellen Daten (kommt vom Hauptbildschirm).
   final Future<void> Function() onSyncNow;
@@ -88,7 +91,7 @@ class _ExportCardState extends State<ExportCard> {
     final cal = calendars.firstWhere((c) => c.id == chosen);
     // Wechsel des Kalenders: alte Termine im bisherigen Kalender entfernen
     if (current != null && current.calendarId != chosen) {
-      await _export.removeAll(current.calendarId);
+      await _export.removeAll(current.calendarId, uid: widget.uid, wholeFamily: current.wholeFamily);
     }
     await _export.save(
       ExportConfig(
@@ -121,7 +124,7 @@ class _ExportCardState extends State<ExportCard> {
     if (remove == null) return;
     await _run(() async {
       if (remove) {
-        final n = await _export.removeAll(c.calendarId);
+        final n = await _export.removeAll(c.calendarId, uid: widget.uid, wholeFamily: c.wholeFamily);
         _snack('$n Termine entfernt.');
       }
       await _export.save(null);

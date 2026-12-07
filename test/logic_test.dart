@@ -57,14 +57,36 @@ void main() {
   });
 
   group('Einladungscode', () {
-    test('6 Zeichen aus dem sicheren Alphabet', () {
+    test('8 Zeichen aus dem sicheren Alphabet', () {
       final code = newInviteCode(Random(1));
-      expect(code.length, 6);
+      expect(code.length, 8);
       expect(code.split('').every(inviteAlphabet.contains), isTrue);
     });
 
     test('Eingabe wird bereinigt', () {
       expect(normalizeInviteCode(' ab-c2 3d '), 'ABC23D');
+    });
+
+    test('Gültigkeit: läuft ab, alte 6-stellige Codes gelten nie', () {
+      final now = DateTime(2026, 12, 7, 19);
+      final later = now.add(inviteValidity).millisecondsSinceEpoch;
+      expect(inviteValid('ABCDEFGH', later, now), isTrue);
+      expect(inviteValid('ABCDEFGH', later, now.add(const Duration(hours: 49))), isFalse);
+      expect(inviteValid('ABCDEF', later, now), isFalse);
+      expect(inviteValid('ABCDEFGH', 0, now), isFalse);
+      expect(inviteValidity, lessThanOrEqualTo(const Duration(days: 7)));
+    });
+
+    test('Familie liest Ablaufzeit, fehlt sie, ist der Code ungültig', () {
+      final now = DateTime(2026, 12, 7);
+      final old = Family.fromMap('f', {'name': 'X', 'createdBy': 'jan', 'inviteCode': 'ABC23D'});
+      expect(old.inviteExpires, 0);
+      expect(old.inviteValidAt(now), isFalse);
+      final fresh = Family.fromMap('f', {
+        'inviteCode': 'ABCDEFGH',
+        'inviteExpires': now.add(const Duration(hours: 1)).millisecondsSinceEpoch,
+      });
+      expect(fresh.inviteValidAt(now), isTrue);
     });
   });
 

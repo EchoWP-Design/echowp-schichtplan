@@ -81,11 +81,21 @@ bool sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month &
 
 const String inviteAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-/// Einladungscode, 6 Zeichen, ohne leicht verwechselbare Zeichen (0/O, 1/I).
+/// Länge eines Einladungscodes (32 Zeichen hoch 8 = gut eine Billion Möglichkeiten).
+const int inviteLength = 8;
+
+/// So lange gilt ein Einladungscode. Die Zugriffsregeln erlauben höchstens 7 Tage.
+const Duration inviteValidity = Duration(hours: 48);
+
+/// Einladungscode, 8 Zeichen, ohne leicht verwechselbare Zeichen (0/O, 1/I).
 String newInviteCode([Random? random]) {
   final r = random ?? Random.secure();
-  return List.generate(6, (_) => inviteAlphabet[r.nextInt(inviteAlphabet.length)]).join();
+  return List.generate(inviteLength, (_) => inviteAlphabet[r.nextInt(inviteAlphabet.length)]).join();
 }
+
+/// Ist ein Code mit Ablaufzeit [expiresMs] (Millisekunden seit 1970) zum Zeitpunkt [now] noch gültig?
+bool inviteValid(String code, int expiresMs, DateTime now) =>
+    code.length == inviteLength && expiresMs > now.millisecondsSinceEpoch;
 
 String normalizeInviteCode(String input) => input.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
 

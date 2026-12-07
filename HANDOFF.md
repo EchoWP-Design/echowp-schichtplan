@@ -1,37 +1,26 @@
-# Übergabe – 2026-11-23, 22:16
+# Übergabe – 2026-12-07, 19:45
 
 ## Ziel der Sitzung
-Familien-Schichtkalender von null bis Version 1.0.5 gebaut; zuletzt den Google-Kalender-Export mit drei Handys (Jan, Lukas, Michaela) zum Laufen gebracht. Jan hat bestätigt: alles übertragen, keine Doppelungen mehr.
+Prüfung von 1.0.5 (Sicherheit, Stresstest, Recht; Bericht: https://claude.ai/artifact/8gq67fpby1Ti1gw9G5LuLe), danach auf Jans Wunsch die Befunde M1 und M2 behoben → Version 1.0.6.
 
 ## Erledigt
-- 0.1.x Grundgerüst, App-Symbol, Startfehler „permission-denied“
-- 0.2.0 Update-Knopf, Widgets „Schichten heute“/„Monatsübersicht“ – `lib/updater.dart`, `lib/home_widgets.dart`, `tool/android/` – 982c75f
-- 0.3.x Kalender-Export, Kürzel als Termin-Titel – `lib/calendar_export.dart`, `lib/screens/export_card.dart` – 36c6852
-- 1.0.0 freigegeben (c1fdc20); 1.0.1 MIT-Lizenz + „Lizenzen und Hinweise“ (f6c32a7)
-- 1.0.2 Abgleich robust: erst anlegen, dann löschen, Fehler pro Termin (73bf003)
-- 1.0.3 Export nur mit Serverdaten (`Repo.entriesConfirmed`); vorher löschte ein unvollständiger Firestore-Zwischenspeicher Termine (354b227)
-- 1.0.4 Gerätekennung im Termin: jedes Handy verwaltet nur eigene Termine, im geteilten Kalender legt nur das Handy mit kleinster Kennung an (a55b184)
-- 1.0.5 Prüfbericht (*Familie → Google Kalender → Prüfbericht*) (85a8ef7)
+- M1 Zugriffsregeln (`firestore.rules`): Nicht-Mitglieder dürfen nur noch einen gültigen Code lesen; `users` nur mit Mitgliedschaft; neue Familien nur für UIDs in `config/app.founders`; Codes 8-stellig, Ablauf `expiresAt` (ms, höchstens 7 Tage, App: 48 h); Gründer entfernt Mitglieder; Austreten möglich.
+- App: Karte „Einladungscode“ (erzeugen, zurückziehen), Mitglied entfernen, „Aus der Familie austreten“ auf der Fehlerseite (`lib/repo.dart`, `lib/screens/family_screen.dart`, `home_screen.dart`).
+- M2 Kalender-Abgleich (`planSync`): zuständig nach Person statt Gerät, übernimmt Termine früherer Handys, behält bei mehreren den mit kleinster Kennung, fremde dürfen den Titel der anderen Export-Art tragen, nur Termine im Zeitraum, unbekannte Schichtarten geschützt. `removeAll` entfernt bei „nur meine“ auch Termine früherer Handys.
+- Regeltest im Firestore-Emulator: `tool/rules_test/` (41 Fälle), eigener CI-Job `rules`; Build läuft jetzt auch für Pull Requests (ohne Release).
 
 ## Offen / nächster Schritt
-1. Nichts Dringendes. Auf Jans nächste Rückmeldung warten (Widgets am Handy noch nicht bewertet).
-2. Idee: Widgets und Export ohne geöffnete App aktualisieren (WorkManager + Firestore im Hintergrund).
-3. Weitere Plan-Wünsche: Erinnerungen, Notizen pro Schicht.
+1. Jan: neue `firestore.rules` in der Konsole veröffentlichen, **bevor** 1.0.6 installiert wird. 1.0.5 läuft mit den neuen Regeln weiter.
+2. Danach 1.0.6 auf allen drei Handys; Einladungscode-Karte und Kalender-Prüfbericht ansehen.
+3. Übrige Befunde aus dem Bericht (N1–N9, R2 Hinweistext USA) noch offen.
 
 ## Entscheidungen
-- Export in vorhandenen Kalender auf dem Handy (`device_calendar_plus`), keine Google-API/OAuth.
-- Familien-Einrichtung: Google-Kalender „Familie“ gehört Jan, Google-Familiengruppe hat Bearbeitungsrechte; alle Handys exportieren „nur meine“ dorthin. Android zeigt ihn je Handy unter dem eigenen Konto.
-- Termin-Titel = Kürzel, bei „ganze Familie“ `Name: Kürzel`.
-- Repo öffentlich (für den Update-Knopf), Code unter MIT.
+- Ablaufzeit als int (ms) statt Timestamp, damit `models.dart` ohne Firebase testbar bleibt.
+- Kein Auflisten von Einladungen; der aktuelle Code steht im Familiendokument.
 
 ## Bekannte Probleme
-- Fehlende Termine trotz sauberem Prüfbericht = Google-Synchronisierung des Handys hängt → im Google Kalender Synchronisierung aus-/einschalten (half bei Lukas).
-- Jan nutzt HyperOS (Xiaomi): Menüpfade weichen ab („Konten und Synchronisierung“).
-- Export-Zeitraum: 2 Wochen zurück bis 120 Tage voraus; Schichten außerhalb fehlen absichtlich.
-- Deinstalliertes Handy ohne *Ausschalten* hinterlässt seine Termine.
-- CI: Maven Central gelegentlich HTTP 429 → Lauf neu starten.
-- Lokal: Flutter 3.50.1 nach `/home/claude/tools/flutter` laden; für `flutter analyze` Platzhalter `lib/firebase_options.dart` anlegen (gitignored).
+- Anmelden kann sich weiterhin jedes Google-Konto (Firebase Auth); es sieht und schreibt aber nichts.
+- Lokal: Flutter 3.50.2 nach `/home/claude/tools/flutter`; Platzhalter `lib/firebase_options.dart` für analyze/test.
 
 ## Zustand
-- Branch `main`, letzter Code-Commit 85a8ef7, Arbeitsverzeichnis sauber
-- Build 45264483995 grün, Release v1.0.5-build-16; lokal 45 Tests grün
+- Branch `claude/project-thread-6b77wh`, PR gegen `main`; lokal 52 Flutter-Tests und 41 Regel-Fälle grün.
