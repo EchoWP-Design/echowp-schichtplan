@@ -126,37 +126,126 @@ void main() {
       expect(plan.delete, unorderedEquals(['a2', 'b1', 'z1']));
     });
 
-    test('Termine anderer Handys werden nie gelöscht, alte ohne Kennung schon', () {
+    test('nur meine: Schichten anderer Personen bleiben unangetastet, alte ohne Kennung nicht', () {
+      final mine = plannedEvents(entries: entries, typesById: _types, membersByUid: _members, onlyOwner: 'jan');
+      final p2 = plannedEvents(entries: entries, typesById: _types, membersByUid: _members, onlyOwner: 'p2').single;
       final existing = [
-        _existing('fremd1', planned[0], device: 'zzzzzzzz'),
-        _existing('fremd2', planned[0], device: 'zzzzzzzz', title: 'anders'),
-        ExistingEvent(
-          id: 'fremd3',
-          key: 'lukas_20261201_1', // plant dieses Handy gar nicht
-          device: 'aaaaaaaa',
-          title: 'SL',
-          start: DateTime(2026, 12, 1, 6),
-          end: DateTime(2026, 12, 1, 14),
-          allDay: false,
-        ),
-        _existing('alt1', planned[1], device: ''),
+        _existing('fremd1', p2, device: 'aaaaaaaa'), // Schicht von Person 2, anderes Handy
+        _existing('fremd2', p2, device: 'aaaaaaaa', title: 'veraltet'),
+        _existing('alt1', mine[1], device: ''),
       ];
-      final plan = planSync(planned, existing, device: _me);
+      final plan = planSync(mine, existing, device: _me, onlyOwner: 'jan');
       expect(plan.delete, ['alt1']);
-      // Handy mit größerer Kennung deckt nichts ab: dieses Handy legt alle drei an
-      expect(plan.create.length, 3);
+      expect(plan.create.length, 2);
     });
 
-    test('Zwei Handys im selben Kalender: nur das mit kleinerer Kennung legt an', () {
+    test('ganze Familie: veraltete und gelöschte Schichten anderer Handys werden aufgeräumt', () {
+      final existing = [
+        _existing('fremd1', planned[0], device: 'zzzzzzzz'), // passt: wird übernommen
+        _existing('fremd2', planned[0], device: 'zzzzzzzz', title: 'anders'), // veraltet
+        ExistingEvent(
+          id: 'fremd3',
+          key: 'p2_20261201_1', // Schicht gibt es nicht mehr
+          device: 'aaaaaaaa',
+          title: 'N',
+          start: DateTime(2026, 12, 1, 21, 30),
+          end: DateTime(2026, 12, 2, 6, 45),
+          allDay: false,
+        ),
+      ];
+      final plan = planSync(planned, existing, device: _me);
+      expect(plan.delete, unorderedEquals(['fremd2', 'fremd3']));
+      expect(plan.unchanged, 1);
+      expect(plan.create.map((p) => p.key), [planned[1].key, planned[2].key]);
+    });
+
+    test('Zwei Handys im selben Kalender: beide behalten denselben Termin', () {
       final other = [for (var i = 0; i < planned.length; i++) _existing('a$i', planned[i], device: 'aaaaaaaa')];
       final mineToo = [for (var i = 0; i < planned.length; i++) _existing('m$i', planned[i])];
       final plan = planSync(planned, [...other, ...mineToo], device: _me);
       expect(plan.create, isEmpty);
-      expect(plan.delete, unorderedEquals(['m0', 'm1', 'm2'])); // eigene Doppel räumen
+      expect(plan.delete, unorderedEquals(['m0', 'm1', 'm2'])); // kleinste Kennung gewinnt
       expect(plan.unchanged, 3);
-      // Das andere Handy sieht unsere Termine und behält trotzdem seine
       final otherPlan = planSync(planned, [...other, ...mineToo], device: 'aaaaaaaa');
-      expect(otherPlan.isEmpty, isTrue);
+      expect(otherPlan.create, isEmpty);
+      expect(otherPlan.delete, unorderedEquals(['m0', 'm1', 'm2']));
+    });
+
+    test('Neuinstallation: Termine des früheren Handys werden übernommen statt verdoppelt', () {
+      final mine = plannedEvents(entries: entries, typesById: _types, membersByUid: _members, onlyOwner: 'jan');
+      final old = [
+        _existing('o0', mine[0], device: 'zzzzzzzz'),
+        _existing('o1', mine[1], device: 'zzzzzzzz', start: DateTime(2026, 12, 10, 8)), // inzwischen geändert
+        ExistingEvent(
+          id: 'o2',
+          key: 'jan_20261205_1', // inzwischen gelöscht
+          device: 'zzzzzzzz',
+          title: 'F',
+          start: DateTime(2026, 12, 5, 6),
+          end: DateTime(2026, 12, 5, 14, 15),
+          allDay: false,
+        ),
+      ];
+      for (final device in ['aaaaaaaa', 'zzzzzzzy', 'zzzzzzzz0'.substring(0, 8)]) {
+        final plan = planSync(mine, old, device: device, onlyOwner: 'jan');
+        expect(plan.unchanged, 1, reason: device);
+        expect(plan.create.map((p) => p.key), [mine[1].key], reason: device);
+        expect(plan.delete, unorderedEquals(['o1', 'o2']), reason: device);
+      }
+    });
+
+    test('„nur meine“ und „ganze Familie“ im selben Kalender bekämpfen sich nicht', () {
+      final janFamily = plannedEvents(entries: entries, typesById: _types, membersByUid: _members);
+      final p2Only = plannedEvents(entries: entries, typesById: _types, membersByUid: _members, onlyOwner: 'p2');
+      final p2InFamily = janFamily.firstWhere((p) => p.key == p2Only.single.key);
+      expect(p2InFamily.title, 'Person 2: N');
+      expect(p2Only.single.title, 'N');
+      // Handy von Person 2 (nur meine) hat „N“ angelegt, Jans Handy (ganze Familie) „Person 2: N“
+      final fromP2 = _existing('p', p2Only.single, device: 'pppppppp');
+      final fromJan = _existing('j', p2InFamily, device: 'jjjjjjjj');
+      final a = planSync(janFamily, [fromP2, fromJan], device: 'jjjjjjjj');
+      final b = planSync(p2Only, [fromP2, fromJan], device: 'pppppppp', onlyOwner: 'p2');
+      // Beide behalten denselben (kleinste Kennung) und löschen den anderen; niemand legt neu an
+      expect(a.delete, ['p']);
+      expect(b.delete, ['p']);
+      expect(a.create.where((p) => p.key == fromP2.key), isEmpty);
+      expect(b.create, isEmpty);
+    });
+
+    test('Termine außerhalb des Zeitraums und mit unbekannter Schichtart bleiben stehen', () {
+      final outside = ExistingEvent(
+        id: 'rand',
+        key: 'jan_20261130_1', // Nachtschicht vom Vortag ragt in den Zeitraum
+        device: _me,
+        title: 'N',
+        start: DateTime(2026, 11, 30, 21, 30),
+        end: DateTime(2026, 12, 1, 6, 45),
+        allDay: false,
+      );
+      final unknown = ExistingEvent(
+        id: 'unbekannt',
+        key: 'p2_20261205_1',
+        device: 'aaaaaaaa',
+        title: 'X',
+        start: DateTime(2026, 12, 5, 6),
+        end: DateTime(2026, 12, 5, 14),
+        allDay: false,
+      );
+      final plan = planSync(
+        planned,
+        [outside, unknown],
+        device: _me,
+        fromKey: '2026-12-01',
+        toKey: '2027-03-31',
+        protect: {'p2_20261205_1'},
+      );
+      expect(plan.delete, isEmpty);
+    });
+
+    test('Kennung zerlegen', () {
+      expect(keyOwner('AbC_12_20261209_2'), 'AbC_12');
+      expect(keyDay('AbC_12_20261209_2'), '20261209');
+      expect(keyOwner('kaputt'), '');
     });
 
     test('neue Gerätekennung: 8 Zeichen a–z, 0–9', () {

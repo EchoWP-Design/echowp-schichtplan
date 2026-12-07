@@ -47,6 +47,26 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  Future<void> _leave() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Austreten?'),
+        content: const Text('Danach kannst du eine Familie neu beitreten. Deine Schichten bleiben gespeichert.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Abbrechen')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Austreten')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.repo.leaveFamily(widget.familyId);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Austreten fehlgeschlagen: $e')));
+    }
+  }
+
   bool _updateChecked = false;
   final _feeder = GlobalKey<WidgetFeederState>();
 
@@ -96,6 +116,17 @@ class _HomeScreenState extends State<HomeScreen> {
                       },
                       icon: const Icon(Icons.refresh),
                       label: const Text('Erneut versuchen'),
+                    ),
+                    const SizedBox(height: 32),
+                    const Text(
+                      'Wurdest du aus der Familie entfernt? Dann kannst du austreten und '
+                      'mit einem neuen Einladungscode wieder beitreten.',
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: _leave,
+                      icon: const Icon(Icons.exit_to_app),
+                      label: const Text('Aus der Familie austreten'),
                     ),
                   ],
                 ),

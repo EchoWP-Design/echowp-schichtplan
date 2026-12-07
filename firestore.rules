@@ -3,8 +3,12 @@ rules_version = '2';
 // Zugriffsregeln für EchoWP Schichtplan.
 // Einspielen: Firebase-Konsole → Firestore Database → Regeln → Inhalt ersetzen → Veröffentlichen.
 //
-// Grundsatz: Nur Familienmitglieder sehen die Daten ihrer Familie.
+// Grundsatz: Nur Familienmitglieder sehen die Daten ihrer Familie. Wer kein Mitglied ist,
+// darf außer einem gültigen Einladungscode nichts lesen und nichts anlegen.
 // Jede Person ändert nur ihre eigenen Schichtarten und Einträge.
+// Neue Familien darf nur anlegen, wer in config/app → founders steht (in der Konsole pflegen).
+// Einladungscodes laufen ab (höchstens 7 Tage); die Person, die die Familie angelegt hat,
+// kann Mitglieder entfernen.
 service cloud.firestore {
   match /databases/{db}/documents {
 
@@ -12,40 +16,91 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function familyPath(fid) {
+      return /databases/$(db)/documents/families/$(fid);
+    }
+
+    function memberPath(fid) {
+      return /databases/$(db)/documents/families/$(fid)/members/$(request.auth.uid);
+    }
+
     function isMember(fid) {
-      return signedIn() && exists(/databases/$(db)/documents/families/$(fid)/members/$(request.auth.uid));
+      return signedIn() && exists(memberPath(fid));
+    }
+
+    // Mitglied nach dem Schreibvorgang (für Anlegen und Beitreten in einem Rutsch)
+    function isMemberAfter(fid) {
+      return signedIn() && existsAfter(memberPath(fid));
+    }
+
+    function isFounder(fid) {
+      return signedIn() && get(familyPath(fid)).data.createdBy == request.auth.uid;
+    }
+
+    function nowMs() {
+      return request.time.toMillis();
+    }
+
+    // Ablaufzeit eines Einladungscodes: in der Zukunft, höchstens 7 Tage
+    function validExpiry(ms) {
+      return ms is int && ms > nowMs() && ms <= nowMs() + 7 * 24 * 60 * 60 * 1000;
+    }
+
+    function inviteUsable(code, fid) {
+      return get(/databases/$(db)/documents/invites/$(code)).data.familyId == fid
+        && get(/databases/$(db)/documents/invites/$(code)).data.expiresAt > nowMs();
+    }
+
+    // Nur über die Firebase-Konsole änderbar
+    match /config/{doc} {
+      allow read, write: if false;
     }
 
     match /users/{uid} {
-      allow read, write: if signedIn() && request.auth.uid == uid;
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      // Nur der Verweis auf die eigene Familie (oder null zum Austreten)
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['familyId'])
+        && (request.resource.data.familyId == null || isMemberAfter(request.resource.data.familyId));
     }
 
     match /invites/{code} {
-      // Einzelabruf mit bekanntem Code erlaubt, Auflisten nicht.
-      allow get: if signedIn();
+      // Einzelabruf mit bekanntem, gültigem Code erlaubt, Auflisten nicht.
+      allow get: if signedIn() && resource.data.expiresAt is int && resource.data.expiresAt > nowMs();
+      allow list, update: if false;
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['familyId'])
-        && getAfter(/databases/$(db)/documents/families/$(request.resource.data.familyId)).data.createdBy == request.auth.uid;
-      allow update, delete: if false;
+        && code.matches('[A-HJ-NP-Z2-9]{8}')
+        && request.resource.data.keys().hasOnly(['familyId', 'createdBy', 'expiresAt'])
+        && request.resource.data.createdBy == request.auth.uid
+        && validExpiry(request.resource.data.expiresAt)
+        && isMemberAfter(request.resource.data.familyId);
+      allow delete: if signedIn() && (resource == null || isMember(resource.data.familyId));
     }
 
     match /families/{fid} {
       allow get: if isMember(fid);
-      allow create: if signedIn() && request.resource.data.createdBy == request.auth.uid;
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.auth.uid in get(/databases/$(db)/documents/config/app).data.founders;
+      // Name und Einladungscode; wer die Familie angelegt hat, bleibt fest
       allow update: if isMember(fid)
-        && request.resource.data.createdBy == resource.data.createdBy
-        && request.resource.data.inviteCode == resource.data.inviteCode;
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'inviteCode', 'inviteExpires']);
       allow delete: if false;
 
       match /members/{uid} {
         allow read: if isMember(fid);
         // Anlegen nur für sich selbst: als Gründer der Familie oder mit gültigem Einladungscode.
-        allow create: if signedIn() && request.auth.uid == uid && (
-          getAfter(/databases/$(db)/documents/families/$(fid)).data.createdBy == uid
-          || get(/databases/$(db)/documents/invites/$(request.resource.data.inviteCode)).data.familyId == fid
-        );
-        allow update: if signedIn() && request.auth.uid == uid;
-        allow delete: if signedIn() && request.auth.uid == uid;
+        allow create: if signedIn() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['name', 'color', 'inviteCode', 'joinedAt'])
+          && (
+            getAfter(familyPath(fid)).data.createdBy == uid
+            || inviteUsable(request.resource.data.inviteCode, fid)
+          );
+        allow update: if signedIn() && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'color']);
+        // Selbst austreten oder (als Gründer) jemanden entfernen
+        allow delete: if signedIn() && (request.auth.uid == uid || isFounder(fid));
       }
 
       match /shiftTypes/{id} {

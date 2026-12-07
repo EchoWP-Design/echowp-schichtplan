@@ -2,9 +2,12 @@
 //
 // Jeder exportierte Termin trägt in der Beschreibung die feste Kennung des Eintrags und des
 // Handys, das ihn angelegt hat (`EchoWP-Schichtplan-ID: <entryId> Gerät <geraet>`).
-// Jedes Handy ändert und löscht nur seine eigenen Termine. Schreiben mehrere Handys in denselben
-// (geteilten) Kalender, legt für eine Schicht nur das Handy mit der kleinsten Gerätekennung
-// einen Termin an, die anderen lassen sie aus. Termine ohne Kennung bleiben unangetastet.
+// Zuständig ist ein Handy für die Schichten, die es selbst überträgt: bei „nur meine“ die der
+// eigenen Person, bei „ganze Familie“ alle. Für diese Schichten übernimmt es vorhandene Termine,
+// egal welches Handy sie angelegt hat (auch ein früheres, neu installiertes oder ausgefallenes),
+// hält genau einen passenden (den mit der kleinsten Gerätekennung, so wählen alle Handys gleich)
+// und räumt Doppelte und Veraltete weg. Schichten anderer Personen bei „nur meine“ und Termine
+// außerhalb des Zeitraums bleiben unangetastet, ebenso Termine ohne Schichtplan-Kennung.
 import 'dart:async';
 import 'dart:math';
 
@@ -32,10 +35,15 @@ class PlannedEvent {
     required this.end,
     required this.allDay,
     required this.details,
-  });
+    String? altTitle,
+  }) : altTitle = altTitle ?? title;
 
   final String key;
   final String title;
+
+  /// Titel derselben Schicht in der anderen Export-Art („F“ bzw. „Jan: F“). Ein anderes Handy
+  /// mit der anderen Einstellung schreibt diesen Titel; er gilt dann ebenfalls als passend.
+  final String altTitle;
   final DateTime start;
   final DateTime end;
   final bool allDay;
@@ -69,6 +77,13 @@ class ExistingEvent {
 
   bool matches(PlannedEvent p) =>
       title == p.title && allDay == p.allDay && start.isAtSameMomentAs(p.start) && end.isAtSameMomentAs(p.end);
+
+  /// Wie [matches], erlaubt aber auch den Titel der anderen Export-Art (für Termine anderer Handys).
+  bool matchesEither(PlannedEvent p) =>
+      (title == p.title || title == p.altTitle) &&
+      allDay == p.allDay &&
+      start.isAtSameMomentAs(p.start) &&
+      end.isAtSameMomentAs(p.end);
 }
 
 /// Kennung aus der Beschreibung lesen, oder null bei fremden Terminen.
@@ -120,7 +135,9 @@ List<PlannedEvent> plannedEvents({
     final who = membersByUid[e.owner]?.name ?? '';
     // Titel = Kürzel (Jans Wunsch), Langname steht in der Beschreibung
     final short = type.code.trim().isEmpty ? type.name : type.code.trim();
-    final title = onlyOwner == null && who.isNotEmpty ? '$who: $short' : short;
+    final long = who.isNotEmpty ? '$who: $short' : short;
+    final title = onlyOwner == null ? long : short;
+    final altTitle = onlyOwner == null ? short : long;
     final DateTime start, end;
     if (type.allDay) {
       start = DateTime(day.year, day.month, day.day);
@@ -134,7 +151,17 @@ List<PlannedEvent> plannedEvents({
       if (who.isNotEmpty) who,
       if (e.note.isNotEmpty) e.note,
     ].join('\n');
-    result.add(PlannedEvent(key: e.id, title: title, start: start, end: end, allDay: type.allDay, details: details));
+    result.add(
+      PlannedEvent(
+        key: e.id,
+        title: title,
+        altTitle: altTitle,
+        start: start,
+        end: end,
+        allDay: type.allDay,
+        details: details,
+      ),
+    );
   }
   return result;
 }
@@ -150,20 +177,43 @@ class SyncPlan {
   bool get isEmpty => create.isEmpty && delete.isEmpty;
 }
 
-/// Plan für dieses Handy ([device]). Fremde Termine (andere Gerätekennung) werden nie gelöscht.
-/// Termine älterer Versionen ohne Gerätekennung räumt jedes Handy weg: Sie stammen aus der
-/// fehlerhaften Zeit, in der sich Handys gegenseitig Termine gelöscht haben.
-SyncPlan planSync(List<PlannedEvent> planned, List<ExistingEvent> existing, {required String device}) {
-  final mine = <String, List<ExistingEvent>>{};
-  final othersByKey = <String, List<String>>{};
+final _keyPartsRe = RegExp(r'^(.+)_(\d{8})_\d$');
+
+/// Person (uid) aus der Kennung `uid_JJJJMMTT_platz`, '' wenn unlesbar.
+String keyOwner(String key) => _keyPartsRe.firstMatch(key)?.group(1) ?? '';
+
+/// Tag `JJJJMMTT` aus der Kennung, '' wenn unlesbar.
+String keyDay(String key) => _keyPartsRe.firstMatch(key)?.group(2) ?? '';
+
+/// Plan für dieses Handy ([device]).
+///
+/// [onlyOwner] = Export „nur meine“ (uid), null = ganze Familie. [fromKey]/[toKey] (`JJJJ-MM-TT`)
+/// begrenzen, welche vorhandenen Termine angefasst werden. Schichten in [protect] (z. B. Einträge,
+/// deren Schichtart dieses Handy noch nicht kennt) bleiben unangetastet.
+SyncPlan planSync(
+  List<PlannedEvent> planned,
+  List<ExistingEvent> existing, {
+  required String device,
+  String? onlyOwner,
+  String? fromKey,
+  String? toKey,
+  Set<String> protect = const {},
+}) {
+  final from = fromKey?.replaceAll('-', ''), to = toKey?.replaceAll('-', '');
+  bool inRange(String key) {
+    final d = keyDay(key);
+    return d.isNotEmpty && (from == null || d.compareTo(from) >= 0) && (to == null || d.compareTo(to) <= 0);
+  }
+
+  final responsible = <String, List<ExistingEvent>>{};
   final delete = <String>[];
   for (final e in existing) {
-    if (e.device == device) {
-      mine.putIfAbsent(e.key, () => []).add(e);
-    } else if (e.device.isEmpty) {
+    if (!inRange(e.key) || protect.contains(e.key)) continue;
+    if (e.device.isEmpty) {
+      // Aus der Zeit vor 1.0.4, als sich Handys gegenseitig Termine gelöscht haben
       delete.add(e.id);
-    } else {
-      othersByKey.putIfAbsent(e.key, () => []).add(e.device);
+    } else if (e.device == device || onlyOwner == null || keyOwner(e.key) == onlyOwner) {
+      responsible.putIfAbsent(e.key, () => []).add(e);
     }
   }
   final create = <PlannedEvent>[];
@@ -171,19 +221,26 @@ SyncPlan planSync(List<PlannedEvent> planned, List<ExistingEvent> existing, {req
   final plannedKeys = <String>{};
   for (final p in planned) {
     if (!plannedKeys.add(p.key)) continue;
-    final found = mine[p.key] ?? const <ExistingEvent>[];
-    // Ein anderes Handy mit kleinerer Kennung hat diese Schicht schon im selben Kalender
-    final covered = (othersByKey[p.key] ?? const <String>[]).any((d) => d.compareTo(device) < 0);
-    final keep = covered ? null : found.where((e) => e.matches(p)).firstOrNull;
-    if (covered || keep != null) {
-      unchanged++;
-    } else {
+    final found = responsible.remove(p.key) ?? const <ExistingEvent>[];
+    // Unter den passenden den mit der kleinsten Gerätekennung behalten: alle Handys wählen denselben.
+    // Eigene Termine müssen genau stimmen (sonst neu schreiben), fremde dürfen den Titel der
+    // anderen Export-Art tragen, damit sich „nur meine“ und „ganze Familie“ nicht bekämpfen.
+    final matching = found.where((e) => e.device == device ? e.matches(p) : e.matchesEither(p)).toList()
+      ..sort((a, b) {
+        final d = a.device.compareTo(b.device);
+        return d != 0 ? d : a.id.compareTo(b.id);
+      });
+    final keep = matching.firstOrNull;
+    if (keep == null) {
       create.add(p);
+    } else {
+      unchanged++;
     }
     delete.addAll(found.where((e) => !identical(e, keep)).map((e) => e.id));
   }
-  for (final entry in mine.entries) {
-    if (!plannedKeys.contains(entry.key)) delete.addAll(entry.value.map((e) => e.id));
+  // Übrig: Schichten, die es nicht mehr gibt
+  for (final list in responsible.values) {
+    delete.addAll(list.map((e) => e.id));
   }
   return SyncPlan(create: create, delete: delete, unchanged: unchanged);
 }
@@ -372,10 +429,20 @@ class CalendarExport {
         membersByUid: {for (final m in members) m.uid: m},
         onlyOwner: c.wholeFamily ? null : uid,
       );
-      final skipped = inRange.where((e) => !typesById.containsKey(e.shiftTypeId)).length;
+      final unknownType = {for (final e in inRange) if (!typesById.containsKey(e.shiftTypeId)) e.id};
+      final skipped = unknownType.length;
+      SyncPlan makePlan(List<ExistingEvent> existing) => planSync(
+            planned,
+            existing,
+            device: _device,
+            onlyOwner: c.wholeFamily ? null : uid,
+            fromKey: fromKey,
+            toKey: toKey,
+            protect: unknownType,
+          );
       // Ein Tag Puffer, damit Nachtschichten am Rand mitgezählt werden
       final listTo = to.add(const Duration(days: 2));
-      var plan = planSync(planned, await _existing(c.calendarId, from, listTo), device: _device);
+      var plan = makePlan(await _existing(c.calendarId, from, listTo));
       final unchanged = plan.unchanged;
       // Erst anlegen, dann löschen: So fehlt nie eine Schicht, falls das Löschen scheitert.
       var created = 0, deleted = 0;
@@ -387,7 +454,7 @@ class CalendarExport {
           if (await _delete(id, errors)) deleted++;
         }
         // Kontrolle: Kalender neu lesen und prüfen, ob jetzt alles da ist
-        plan = planSync(planned, await _existing(c.calendarId, from, listTo), device: _device);
+        plan = makePlan(await _existing(c.calendarId, from, listTo));
         if (plan.create.isEmpty) break;
       }
       if (plan.create.isNotEmpty) {
@@ -557,16 +624,19 @@ class CalendarExport {
     return out.toString();
   }
 
-  /// Entfernt die von diesem Handy (oder einer alten Version) angelegten Termine im Zeitraum
-  /// (beim Ausschalten). Termine anderer Handys bleiben stehen.
-  Future<int> removeAll(String calendarId, {DateTime? now}) async {
+  /// Entfernt beim Ausschalten die Termine, für die dieses Handy zuständig ist, im Zeitraum:
+  /// eigene und alte ohne Gerätekennung, bei „nur meine“ ([uid] gesetzt, [wholeFamily] aus)
+  /// zusätzlich alle Termine der eigenen Person, auch die eines früheren Handys.
+  /// Termine anderer Personen von anderen Handys bleiben stehen.
+  Future<int> removeAll(String calendarId, {String? uid, bool wholeFamily = true, DateTime? now}) async {
     await load();
     final (from, to) = exportRange(now ?? DateTime.now());
-    final existing = (await _existing(
-      calendarId,
-      from,
-      to.add(const Duration(days: 2)),
-    )).where((e) => e.device.isEmpty || e.device == _device);
+    final fromKey = dateKey(from).replaceAll('-', ''), toKey = dateKey(to).replaceAll('-', '');
+    final existing = (await _existing(calendarId, from, to.add(const Duration(days: 2)))).where((e) {
+      final d = keyDay(e.key);
+      if (d.compareTo(fromKey) < 0 || d.compareTo(toKey) > 0) return false;
+      return e.device.isEmpty || e.device == _device || (!wholeFamily && uid != null && keyOwner(e.key) == uid);
+    });
     final errors = <String>[];
     var n = 0;
     for (final e in existing) {

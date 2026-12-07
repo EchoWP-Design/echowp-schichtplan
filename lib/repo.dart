@@ -1,10 +1,11 @@
 // Zugriff auf Cloud Firestore. Alle Handys lesen und schreiben dieselben Dokumente.
 //
 // Aufbau:
+//   config/app                        {founders: [uid, …]}  nur in der Firebase-Konsole pflegbar
 //   users/{uid}                       {familyId}
-//   invites/{code}                    {familyId}
-//   families/{fid}                    {name, createdBy, inviteCode}
-//   families/{fid}/members/{uid}      {name, color, inviteCode?}
+//   invites/{code}                    {familyId, createdBy, expiresAt}  (expiresAt = ms seit 1970)
+//   families/{fid}                    {name, createdBy, inviteCode, inviteExpires}
+//   families/{fid}/members/{uid}      {name, color, inviteCode?, joinedAt}
 //   families/{fid}/shiftTypes/{id}    ShiftType
 //   families/{fid}/entries/{entryId}  Entry  (entryId = uid_JJJJMMTT_platz)
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -64,19 +65,18 @@ class Repo {
       .where((q) => !q.metadata.isFromCache && !q.metadata.hasPendingWrites)
       .map((q) => q.docs.map((d) => Entry.fromMap(d.id, d.data())).toList());
 
-  Future<void> createFamily({required String familyName, required String memberName}) async {
+  /// Legt eine neue Familie an. Das dürfen nur Konten, die in der Firebase-Konsole unter
+  /// `config/app` → `founders` eingetragen sind; sonst [StateError].
+  Future<void> createFamily({required String familyName, required String memberName, DateTime? now}) async {
     final famRef = db.collection('families').doc();
-    var code = newInviteCode();
-    for (var i = 0; i < 5; i++) {
-      final existing = await db.collection('invites').doc(code).get();
-      if (!existing.exists) break;
-      code = newInviteCode();
-    }
+    final code = newInviteCode();
+    final expires = (now ?? DateTime.now()).add(inviteValidity).millisecondsSinceEpoch;
     final batch = db.batch();
     batch.set(famRef, {
       'name': familyName,
       'createdBy': uid,
       'inviteCode': code,
+      'inviteExpires': expires,
       'createdAt': FieldValue.serverTimestamp(),
     });
     batch.set(famRef.collection('members').doc(uid), {
@@ -84,19 +84,33 @@ class Repo {
       'color': memberPalette.first.toARGB32(),
       'joinedAt': FieldValue.serverTimestamp(),
     });
-    batch.set(db.collection('invites').doc(code), {'familyId': famRef.id});
+    batch.set(db.collection('invites').doc(code), {'familyId': famRef.id, 'createdBy': uid, 'expiresAt': expires});
     batch.set(_userDoc, {'familyId': famRef.id});
-    await batch.commit();
+    try {
+      await batch.commit();
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied') {
+        throw StateError('Neue Familien sind gesperrt. Lass dir von deiner Familie einen Einladungscode geben.');
+      }
+      rethrow;
+    }
   }
 
-  /// Tritt per Einladungscode bei. Wirft [StateError], wenn der Code unbekannt ist.
+  /// Tritt per Einladungscode bei. Wirft [StateError], wenn der Code unbekannt oder abgelaufen ist.
   Future<void> joinFamily({required String code, required String memberName}) async {
     final normalized = normalizeInviteCode(code);
-    final invite = await db.collection('invites').doc(normalized).get();
-    final fid = invite.data()?['familyId'] as String?;
-    if (!invite.exists || fid == null) {
-      throw StateError('Diesen Einladungscode gibt es nicht.');
+    const unknown = 'Diesen Einladungscode gibt es nicht oder er ist abgelaufen. Lass dir einen neuen geben.';
+    if (normalized.length != inviteLength) throw StateError(unknown);
+    final DocumentSnapshot<Map<String, dynamic>> invite;
+    try {
+      invite = await db.collection('invites').doc(normalized).get(const GetOptions(source: Source.server));
+    } on FirebaseException catch (e) {
+      // Unbekannte und abgelaufene Codes lassen die Zugriffsregeln gar nicht erst lesen
+      if (e.code == 'permission-denied' || e.code == 'not-found') throw StateError(unknown);
+      rethrow;
     }
+    final fid = invite.data()?['familyId'] as String?;
+    if (!invite.exists || fid == null) throw StateError(unknown);
     final color = memberPalette[uid.hashCode.abs() % memberPalette.length].toARGB32();
     final batch = db.batch();
     batch.set(_family(fid).collection('members').doc(uid), {
@@ -106,6 +120,42 @@ class Repo {
       'joinedAt': FieldValue.serverTimestamp(),
     });
     batch.set(_userDoc, {'familyId': fid});
+    try {
+      await batch.commit();
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied') throw StateError(unknown);
+      rethrow;
+    }
+  }
+
+  /// Neuer Einladungscode für [inviteValidity]; der bisherige wird gelöscht und gilt nicht mehr.
+  Future<String> newInvite(String fid, {String oldCode = '', DateTime? now}) async {
+    final code = newInviteCode();
+    final expires = (now ?? DateTime.now()).add(inviteValidity).millisecondsSinceEpoch;
+    final batch = db.batch();
+    if (oldCode.isNotEmpty && oldCode != code) batch.delete(db.collection('invites').doc(oldCode));
+    batch.set(db.collection('invites').doc(code), {'familyId': fid, 'createdBy': uid, 'expiresAt': expires});
+    batch.update(_family(fid), {'inviteCode': code, 'inviteExpires': expires});
+    await batch.commit();
+    return code;
+  }
+
+  /// Einladungscode zurückziehen: Danach kann niemand mehr beitreten.
+  Future<void> revokeInvite(String fid, String code) async {
+    final batch = db.batch();
+    if (code.isNotEmpty) batch.delete(db.collection('invites').doc(code));
+    batch.update(_family(fid), {'inviteCode': '', 'inviteExpires': 0});
+    await batch.commit();
+  }
+
+  /// Entfernt ein Mitglied aus der Familie (nur für die Person, die die Familie angelegt hat).
+  Future<void> removeMember(String fid, String memberUid) => _family(fid).collection('members').doc(memberUid).delete();
+
+  /// Selbst austreten (z. B. nachdem man entfernt wurde): danach Anlegen oder Beitreten wie beim ersten Start.
+  Future<void> leaveFamily(String fid) async {
+    final batch = db.batch();
+    batch.delete(_family(fid).collection('members').doc(uid));
+    batch.set(_userDoc, {'familyId': null});
     await batch.commit();
   }
 

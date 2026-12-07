@@ -91,7 +91,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           Text(
             _join
                 ? 'Gib den Code ein, den du von deiner Familie bekommen hast. Du findest ihn in der App unter „Familie“.'
-                : 'Leg eure Familie an. Danach bekommst du einen Code, mit dem die anderen beitreten.',
+                : 'Leg eure Familie an (nur für freigeschaltete Konten). Danach bekommst du einen Code, mit dem die anderen beitreten.',
           ),
           const SizedBox(height: 16),
           TextField(

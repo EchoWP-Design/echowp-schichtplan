@@ -20,3 +20,7 @@ google-services.json
 keystore/
 *.jks
 *.keystore
+
+# Regeltest (tool/rules_test)
+node_modules/
+*-debug.log

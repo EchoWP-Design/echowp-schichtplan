@@ -2,13 +2,13 @@
 
 # EchoWP Schichtplan
 
-**Aktuelle Version: 1.0.5**
+**Aktuelle Version: 1.0.6**
 
 Gemeinsamer Schichtkalender für die Familie (Android). Jede Person trägt ihre Schichten selbst ein, alle Handys sehen sofort denselben Kalender.
 
 ## Funktionen
 
-- Anmeldung mit Google-Konto, Familie per Einladungscode beitreten
+- Anmeldung mit Google-Konto, Familie per Einladungscode beitreten (Code gilt 48 Stunden, lässt sich zurückziehen; wer die Familie angelegt hat, kann Mitglieder entfernen)
 - Schicht-Datenbank pro Person: Name, Kürzel, Beginn, Ende, Farbe, ganztägig, archivieren
 - Nachtschichten über Mitternacht werden erkannt
 - Monatskalender der ganzen Familie: pro Tag eine farbige Leiste je Person
@@ -29,7 +29,7 @@ Gemeinsamer Schichtkalender für die Familie (Android). Jede Person trägt ihre 
 
 Duplikate sind ausgeschlossen: Jeder Eintrag hat die feste Kennung `uid_JJJJMMTT_platz`.
 
-Kalender-Export (`lib/calendar_export.dart`, Paket `device_calendar_plus`): Jeder Termin trägt in der Beschreibung `EchoWP-Schichtplan-ID: <Eintrag> Gerät <Kennung>`. Jedes Handy ändert nur seine eigenen Termine; bei geteilten Kalendern legt nur das Handy mit der kleinsten Kennung eine Schicht an. Der Abgleich (zwei Wochen zurück, vier Monate voraus) legt fehlende Termine an, schreibt geänderte neu und löscht überzählige; Termine ohne Kennung bleiben unberührt. Die Einstellung liegt nur auf dem Handy.
+Kalender-Export (`lib/calendar_export.dart`, Paket `device_calendar_plus`): Jeder Termin trägt in der Beschreibung `EchoWP-Schichtplan-ID: <Eintrag> Gerät <Kennung>`. Jedes Handy ist für die Schichten zuständig, die es überträgt (bei „nur meine“ die eigene Person, bei „ganze Familie“ alle) und übernimmt dafür vorhandene Termine, auch die eines früheren oder neu installierten Handys. Von mehreren passenden Terminen bleibt der mit der kleinsten Gerätekennung; so entscheiden alle Handys gleich. Der Abgleich (zwei Wochen zurück, vier Monate voraus) legt fehlende Termine an, schreibt geänderte neu und löscht überzählige; Termine ohne Kennung, außerhalb des Zeitraums und Schichten anderer Personen bei „nur meine“ bleiben unberührt. Die Einstellung liegt nur auf dem Handy.
 
 Widgets: Die App schreibt die Daten (`lib/home_widgets.dart`, Paket `home_widget`), der Android-Teil liegt in `tool/android/` und wird im Build von `tool/patch_android.py` eingefügt. Die Widgets aktualisieren sich, solange die App läuft oder geöffnet wird; „heute“ springt auch ohne App um Mitternacht weiter (14 Tage Vorrat).
 
@@ -37,7 +37,10 @@ Widgets: Die App schreibt die Daten (`lib/home_widgets.dart`, Paket `home_widget
 
 1. **Firebase-Zugang:** Secret `GOOGLE_SERVICES_JSON` = Inhalt der `google-services.json`.
 2. **Signierschlüssel:** *Actions → Signierschlüssel erzeugen (einmalig) → Run workflow*. Aus dem Artefakt die beiden Textdateien als Secrets `SCHICHTPLAN_KEYSTORE_B64` und `SCHICHTPLAN_KEYSTORE_PASSWORD` anlegen, Artefakt danach löschen. Den SHA-1-Fingerabdruck aus der Zusammenfassung des Laufs in Firebase eintragen (*Projekteinstellungen → Meine Apps → Fingerabdruck hinzufügen*).
-3. **Zugriffsregeln:** Inhalt von `firestore.rules` in der Firebase-Konsole unter *Firestore Database → Regeln* einfügen und veröffentlichen.
+3. **Zugriffsregeln:** Inhalt von `firestore.rules` in der Firebase-Konsole unter *Firestore Database → Regeln* einfügen und veröffentlichen. Die Regeln lassen nur Familienmitglieder an Daten; wer nicht Mitglied ist, kann nur einen gültigen Einladungscode einlösen.
+4. **Neue Familie anlegen (nur falls nötig):** In der Konsole das Dokument `config/app` mit dem Feld `founders` (Array) und der Nutzer-UID aus *Authentication → Nutzer* anlegen. Ohne diesen Eintrag kann niemand eine neue Familie anlegen; Beitreten per Code geht immer.
+
+Die veröffentlichte APK ist an dieses Firebase-Projekt gebunden und nur für die eigene Familie gedacht. Wer die App selbst nutzen will, baut sie mit einem eigenen Firebase-Projekt.
 
 Ohne Signier-Secrets baut die Pipeline nur `EchoWP-Schichtplan-Test.apk` (Artefakt, kein Release).
 
@@ -47,6 +50,7 @@ Neueste Version: *Releases → `EchoWP-Schichtplan.apk`*. Play Protect: „Trotz
 
 ## Versionsverlauf
 
+- **1.0.6** – Sicherheit: Zugriffsregeln lassen nur noch Familienmitglieder schreiben, neue Familien nur für freigeschaltete Konten; Einladungscodes 8-stellig, 48 Stunden gültig, zurückziehbar; Mitglieder entfernen und austreten. Kalender-Export: nach Neuinstallation oder Handywechsel keine doppelten oder eingefrorenen Termine mehr; „nur meine“ und „ganze Familie“ im selben Kalender vertragen sich.
 - **1.0.5** – Prüfbericht für den Kalender-Export (*Familie → Google Kalender → Prüfbericht*), zum Kopieren.
 - **1.0.4** – Kalender-Export mit mehreren Handys: Jedes Handy ändert nur seine eigenen Termine (Gerätekennung); schreiben mehrere in denselben Kalender, legt nur eines je Schicht an.
 - **1.0.3** – Kalender-Export: Abgleich nur noch mit vollständigen Daten vom Server (vorher konnte ein unvollständiger Zwischenspeicher Termine löschen); Kontrolle nach jedem Abgleich mit Anzahl je Person.
