@@ -2,6 +2,8 @@
 
 Grundlage: rundes Elefanten-Logo (Corporate Design, schriftzug/entwurf-01/rund) wie beim
 Symbol von EchoWP-Mail; statt des Umschlags steht ein Kalenderblatt am Echo-Bogen.
+Maße wie bei allen EchoWP-App-Symbolen (Angleichung 17.12.2026): Elefant scale 2.55 um (142, 140),
+Zeichen am Punkt (234, 222); Android-Vordergrund 82 % davon (scale 2.09), damit er in der Sicherheitszone liegt.
 Aufruf: python3 generator-schichtplan.py  → icon.svg, icon_foreground.svg, icon_monochrome.svg
 """
 import pathlib
@@ -23,7 +25,7 @@ def elefant(stroke: str, fill: str) -> str:
 def kalender(body: str, cut: str) -> str:
     """Kalenderblatt: Körper mit Kopfzeile, zwei Ringen und 2×2 Feldern; `cut` = Lücke/Linien."""
     return (
-        '<g transform="translate(250 244) scale(1.3)">'
+        '<g transform="translate(234 222) scale(1.1)">'
         f'<rect x="-35" y="-26" width="70" height="60" rx="10" fill="{body}" stroke="{cut}" stroke-width="12"/>'
         f'<path d="M-29 -7 H29" stroke="{cut}" stroke-width="7"/>'
         f'<rect x="-23" y="1" width="20" height="12" rx="2" fill="{cut}"/>'
@@ -38,7 +40,7 @@ def kalender(body: str, cut: str) -> str:
 
 def motiv(scale: float, stroke: str, fill: str, body: str, cut: str) -> str:
     return (
-        f'<g transform="translate(512 512) scale({scale}) translate(-160 -163)">'
+        f'<g transform="translate(512 512) scale({scale}) translate(-142 -140)">'
         + elefant(stroke, fill)
         + kalender(body, cut)
         + "</g>"
@@ -47,11 +49,11 @@ def motiv(scale: float, stroke: str, fill: str, body: str, cut: str) -> str:
 
 head = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">'
 icon = head + f'<circle cx="512" cy="512" r="512" fill="{K}"/>' + motiv(2.55, Y, Y, Y, K) + "</svg>"
-fg = head + motiv(1.6, Y, Y, Y, K) + "</svg>"
+fg = head + motiv(2.09, Y, Y, Y, K) + "</svg>"
 mono = (
     head
     + '<defs><mask id="m">'
-    + motiv(1.6, "white", "white", "white", "black")
+    + motiv(2.09, "white", "white", "white", "black")
     + '</mask></defs><rect width="1024" height="1024" fill="#000" mask="url(#m)"/></svg>'
 )
 for name, svg in [("icon.svg", icon), ("icon_foreground.svg", fg), ("icon_monochrome.svg", mono)]:
